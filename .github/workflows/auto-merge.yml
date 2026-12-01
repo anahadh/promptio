@@ -67,9 +67,11 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
 
   # Posts the auto-merge-gate status. The main ruleset requires it (source: GitHub Actions),
-  # so a bot PR can only merge when this gate says so.
+  # so a bot PR can only merge when this gate says so. It runs after merge/keep-open:
+  # GitHub refuses to enable auto-merge on a PR that is already mergeable ("clean"),
+  # which it would be if this required status landed first.
   status:
-    needs: gate
+    needs: [gate, merge, keep-open]
     if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.state != '' }}
     runs-on: ubuntu-latest
     permissions:
@@ -90,7 +92,9 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - run: gh pr merge "$PR" --auto --squash --match-head-commit "$SHA" --repo "$GITHUB_REPOSITORY"
+      # If the PR is already mergeable, enabling auto-merge fails; merge it directly instead.
+      # Both commands are pinned to the approved commit and obey the main ruleset.
+      - run: gh pr merge "$PR" --auto --squash --match-head-commit "$SHA" --repo "$GITHUB_REPOSITORY" || gh pr merge "$PR" --squash --match-head-commit "$SHA" --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ needs.gate.outputs.pr }}
