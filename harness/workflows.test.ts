@@ -60,8 +60,11 @@ describe("gate workflows", () => {
 
   it("auto-merge uses gh pr merge --auto --squash with --match-head-commit and never closes", () => {
     const runs = jobsOf(wf["auto-merge.yml"]).flatMap(([, j]) => j.steps.map((s) => s.run ?? ""));
-    expect(runs.filter((r) => r.includes("--auto ")).every((r) => /gh pr merge "\$PR" --auto --squash --match-head-commit "\$SHA"/.test(r))).toBe(true);
-    expect(runs.some((r) => r.includes("--auto --squash"))).toBe(true);
+    // Every merge command (auto or the direct fallback) is a squash pinned to the approved commit.
+    const merges = runs.flatMap((r) => r.split("||").map((c) => c.trim())).filter((c) => c.startsWith("gh pr merge") && !c.includes("--disable-auto"));
+    expect(merges.length).toBeGreaterThanOrEqual(2);
+    for (const m of merges) expect(m).toMatch(/^gh pr merge "\$PR" (--auto )?--squash --match-head-commit "\$SHA" --repo "\$GITHUB_REPOSITORY"$/);
+    expect(merges[0]).toContain("--auto --squash");
     expect(wf["auto-merge.yml"].jobs.merge?.if).toContain("needs.gate.outputs.allowed == 'true'");
     for (const w of Object.values(wf)) expect(JSON.stringify(w)).not.toMatch(/gh pr close|--admin/);
   });
@@ -122,7 +125,9 @@ describe("gate workflows", () => {
   it("auto-merge posts the auto-merge-gate status from a job that checks out nothing", () => {
     const job = wf["auto-merge.yml"].jobs.status!;
     expect(job.permissions).toEqual({ statuses: "write" });
-    expect(needsOf(job)).toEqual(["gate"]);
+    // Found live: a required status posted before auto-merge is enabled makes the PR
+    // "clean", and GitHub then refuses to enable auto-merge.
+    expect(needsOf(job)).toEqual(["gate", "merge", "keep-open"]);
     expect(job.if).toContain("needs.gate.outputs.state != ''");
     expect(job.steps.map((s) => s.run)).toEqual([expect.stringContaining("-f context=auto-merge-gate")]);
   });
